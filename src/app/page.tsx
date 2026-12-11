@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { motion } from "framer-motion";
+import { toast } from "sonner";
 import { ShieldCheck, Sparkles, MapPin, ChevronRight } from "lucide-react";
 import { TopBar, Language } from "@/components/TopBar";
 import { SchemePreviewPanel } from "@/components/SchemePreviewPanel";
@@ -74,6 +76,18 @@ export default function HomePage() {
   const [region, setRegion] = useState<string>("Karnataka");
   const t = COPY[language];
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setRegion("Karnataka");
+        setLanguage("en");
+        toast.info("Screener reset to default");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const handleSelectGender = (gender: GenderOption) => {
     const params = new URLSearchParams({ region, gender, lang: language });
     router.push(`/check?${params.toString()}`);
@@ -85,7 +99,12 @@ export default function HomePage() {
 
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 pt-3 items-start">
         {/* Left Controls (col-span-5) */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25 }}
+          className="lg:col-span-5 flex flex-col gap-4"
+        >
           <section className="bg-white/95 border border-blue-100 rounded-3xl p-5 shadow-sm">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold mb-3">
               <Sparkles className="w-3.5 h-3.5" />
@@ -155,7 +174,7 @@ export default function HomePage() {
               {t.noLogin}
             </span>
           </footer>
-        </div>
+        </motion.div>
 
         {/* Right Output (col-span-7) */}
         <div className="lg:col-span-7">

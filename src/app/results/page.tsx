@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { TopBar, Language } from "@/components/TopBar";
 import { FileDropzone } from "@/components/FileDropzone";
+import { ExportControls } from "@/components/ExportControls";
 import {
   BenefitChart,
   EmptyStateChips,
@@ -193,6 +194,22 @@ function ResultsDashboardContent() {
     }
   }, []);
 
+  useEffect(() => {
+    if (!modalScheme) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setModalScheme(null);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !alertPreview) {
+        e.preventDefault();
+        const form = document.getElementById("whatsapp-alert-form") as HTMLFormElement | null;
+        form?.requestSubmit();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [alertPreview, modalScheme]);
+
   const handleCopyScheme = async (scheme: MatchedScheme) => {
     const docsText = scheme.documents.map((d) => `• ${d[language]}`).join("\n");
     const text = `${scheme.name[language]}\nPortal: ${scheme.officialUrl}\nDocuments:\n${docsText}`;
@@ -261,28 +278,37 @@ function ResultsDashboardContent() {
           <EmptyStateChips onSelectDemo={runMatchFlow} />
         ) : (
           <>
-            <section className="bg-white border border-blue-100 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    {data.count} {t.matchedTitle}
+            <section className="bg-white border border-blue-100 rounded-2xl p-4 shadow-xs flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      {data.count} {t.matchedTitle}
+                    </p>
+                    <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      98% match • {data.latencyMs ?? 24}ms
+                    </span>
+                  </div>
+                  <p className="text-xl font-extrabold text-blue-700 mt-0.5">
+                    ₹{formattedTotalBenefit}
                   </p>
-                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    98% match • {data.latencyMs ?? 24}ms
-                  </span>
+                  <p className="text-[11px] text-slate-500">{t.estBenefit}</p>
                 </div>
-                <p className="text-xl font-extrabold text-blue-700 mt-0.5">
-                  ₹{formattedTotalBenefit}
-                </p>
-                <p className="text-[11px] text-slate-500">{t.estBenefit}</p>
+                <Link
+                  href={`/check?lang=${language}`}
+                  className="inline-flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  {t.editProfile}
+                </Link>
               </div>
-              <Link
-                href={`/check?lang=${language}`}
-                className="inline-flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                {t.editProfile}
-              </Link>
+              <ExportControls
+                profile={data.profile}
+                totalEstimatedBenefit={data.totalEstimatedBenefit}
+                schemes={schemes}
+                savedAlerts={savedAlerts}
+                language={language}
+              />
             </section>
 
             <BenefitChart schemes={schemes} language={language} />
@@ -474,7 +500,7 @@ function ResultsDashboardContent() {
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleActivateAlert} className="space-y-4">
+              <form id="whatsapp-alert-form" onSubmit={handleActivateAlert} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     {modalScheme.name[language]}
@@ -503,16 +529,22 @@ function ResultsDashboardContent() {
                   <button
                     type="button"
                     onClick={() => setModalScheme(null)}
-                    className="flex-1 min-h-12 py-3 rounded-xl border border-slate-300 text-slate-700 text-sm font-bold cursor-pointer"
+                    className="flex-1 min-h-12 py-3 rounded-xl border border-slate-300 text-slate-700 text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    {t.cancel}
+                    <span>{t.cancel}</span>
+                    <kbd className="hidden md:inline-flex px-1.5 py-0.5 text-[10px] font-mono bg-slate-100 rounded">
+                      Esc
+                    </kbd>
                   </button>
                   <button
                     type="submit"
                     disabled={submittingAlert}
-                    className="flex-2 min-h-12 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold cursor-pointer disabled:opacity-60"
+                    className="flex-2 min-h-12 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                   >
-                    {submittingAlert ? "..." : t.activateBtn}
+                    <span>{submittingAlert ? "..." : t.activateBtn}</span>
+                    <kbd className="hidden md:inline-flex px-1.5 py-0.5 text-[10px] font-mono bg-white/20 rounded">
+                      ⌘↵
+                    </kbd>
                   </button>
                 </div>
               </form>

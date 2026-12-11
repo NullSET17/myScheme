@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Loader2, Minus, Plus } from "lucide-react";
 import { TopBar, Language } from "@/components/TopBar";
 import { GenderOption, IncomeBracketOption, matchSchemesLocal } from "@/lib/mock-data";
@@ -132,7 +133,7 @@ function CheckProfilerContent() {
     else router.push("/");
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = useCallback(async () => {
     setSubmitting(true);
     try {
       const profile = {
@@ -158,7 +159,22 @@ function CheckProfilerContent() {
     } finally {
       setSubmitting(false);
     }
-  };
+  }, [age, annualIncome, educationLevel, gender, isMarried, isStudent, language, region, router]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        if (step < 3) setStep((s) => (s + 1) as 1 | 2 | 3);
+        else if (!submitting) handleSubmit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        router.push("/");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleSubmit, router, step, submitting]);
 
   const showMaritalToggle = gender === "female" && age >= 20;
   const showEducationPills = isStudent || age < 20;
@@ -205,8 +221,16 @@ function CheckProfilerContent() {
           })}
         </div>
 
-        <section className="bg-white border border-blue-100 rounded-3xl p-5 shadow-sm flex-1 flex flex-col justify-between">
-          {step === 1 && (
+        <section className="bg-white border border-blue-100 rounded-3xl p-5 shadow-sm flex-1 flex flex-col justify-between overflow-hidden">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={step}
+              initial={{ opacity: 0, x: 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -14 }}
+              transition={{ duration: 0.18 }}
+            >
+              {step === 1 && (
             <div>
               <h1 className="text-xl font-extrabold text-slate-900 mb-1">{t.ageTitle}</h1>
               <p className="text-sm text-slate-600 mb-6">{t.ageSub}</p>
@@ -374,6 +398,9 @@ function CheckProfilerContent() {
               >
                 <span>{t.next}</span>
                 <ArrowRight className="w-5 h-5" />
+                <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-white/20 rounded">
+                  ⌘↵
+                </kbd>
               </button>
             ) : (
               <button
@@ -388,11 +415,16 @@ function CheckProfilerContent() {
                   <>
                     <span>{t.find}</span>
                     <ArrowRight className="w-5 h-5" />
+                    <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono bg-white/20 rounded">
+                      ⌘↵
+                    </kbd>
                   </>
                 )}
               </button>
             )}
           </div>
+            </motion.div>
+          </AnimatePresence>
         </section>
       </main>
     </div>
