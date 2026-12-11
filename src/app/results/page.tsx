@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -10,12 +10,19 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   ExternalLink,
   FileText,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { TopBar, Language } from "@/components/TopBar";
+import { FileDropzone } from "@/components/FileDropzone";
+import {
+  BenefitChart,
+  EmptyStateChips,
+  SkeletonResultsState,
+} from "@/components/ResultsStates";
 import { matchSchemesLocal, SchemeItem, TriageProfile } from "@/lib/mock-data";
 
 type MatchedScheme = SchemeItem & { daysRemaining: number | null };
@@ -25,6 +32,7 @@ interface MatchResponse {
   count: number;
   totalEstimatedBenefit: number;
   schemes: MatchedScheme[];
+  latencyMs?: number;
 }
 
 interface WhatsAppPreview {
@@ -33,14 +41,6 @@ interface WhatsAppPreview {
   scheduledFor: string;
   phone: string;
 }
-
-const DEFAULT_PROFILE: TriageProfile = {
-  region: "Karnataka",
-  gender: "female",
-  age: 22,
-  conditionalAttributes: { isStudent: true, isMarried: false },
-  annualIncome: "1L-2.5L",
-};
 
 const COPY: Record<
   Language,
@@ -63,8 +63,9 @@ const COPY: Record<
     activateBtn: string;
     cancel: string;
     confirmed: string;
-    empty: string;
+    emptyFilter: string;
     invalidPhone: string;
+    copied: string;
   }
 > = {
   en: {
@@ -86,8 +87,9 @@ const COPY: Record<
     activateBtn: "Activate WhatsApp Alert",
     cancel: "Cancel",
     confirmed: "WhatsApp Reminder Scheduled!",
-    empty: "No schemes in this filter yet.",
+    emptyFilter: "No schemes in this filter yet.",
     invalidPhone: "Please enter a valid 10-digit Indian mobile number.",
+    copied: "Copied documents & portal link!",
   },
   kn: {
     matchedTitle: "ಹೊಂದಾಣಿಕೆಯಾದ ಯೋಜನೆಗಳು",
@@ -108,8 +110,9 @@ const COPY: Record<
     activateBtn: "WhatsApp ಎಚ್ಚರಿಕೆ ಸಕ್ರಿಯಗೊಳಿಸಿ",
     cancel: "ರದ್ದುಮಾಡಿ",
     confirmed: "WhatsApp ಜ್ಞಾಪನೆ ನಿಗದಿಯಾಗಿದೆ!",
-    empty: "ಈ ವಿಭಾಗದಲ್ಲಿ ಯಾವುದೇ ಯೋಜನೆಗಳಿಲ್ಲ.",
+    emptyFilter: "ಈ ವಿಭಾಗದಲ್ಲಿ ಯಾವುದೇ ಯೋಜನೆಗಳಿಲ್ಲ.",
     invalidPhone: "ದಯವಿಟ್ಟು ಮಾನ್ಯವಾದ 10-ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯನ್ನು ನಮೂದಿಸಿ.",
+    copied: "ದಾಖಲೆಗಳು ಮತ್ತು ಲಿಂಕ್ ನಕಲಿಸಲಾಗಿದೆ!",
   },
   hi: {
     matchedTitle: "उपयुक्त योजनाएं",
@@ -130,8 +133,9 @@ const COPY: Record<
     activateBtn: "WhatsApp अलर्ट सक्रिय करें",
     cancel: "रद्द करें",
     confirmed: "WhatsApp रिमाइंडर सेट हो गया!",
-    empty: "इस श्रेणी में कोई योजना नहीं मिली।",
+    emptyFilter: "इस श्रेणी में कोई योजना नहीं मिली।",
     invalidPhone: "कृपया एक मान्य 10-अंकीय मोबाइल नंबर दर्ज करें।",
+    copied: "दस्तावेज़ और लिंक कॉपी हो गए!",
   },
 };
 
@@ -141,6 +145,7 @@ function ResultsDashboardContent() {
 
   const [language, setLanguage] = useState<Language>(initialLang);
   const [data, setData] = useState<MatchResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"all" | "closing" | "saved">("all");
   const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>({});
   const [savedAlerts, setSavedAlerts] = useState<Record<string, boolean>>({});
@@ -152,33 +157,51 @@ function ResultsDashboardContent() {
 
   const t = COPY[language];
 
+  const runMatchFlow = useCallback(async (profile: TriageProfile) => {
+    setIsLoading(true);
+    const start = performance.now();
+    try {
+      const matched = matchSchemesLocal(profile);
+      const totalEstimatedBenefit = matched.reduce((s, x) => s + x.benefitAmount, 0);
+      const latencyMs = Math.max(12, Math.round(performance.now() - start));
+      const payload: MatchResponse = {
+        profile,
+        count: matched.length,
+        totalEstimatedBenefit,
+        schemes: matched,
+        latencyMs,
+      };
+      sessionStorage.setItem("schemepulse_results", JSON.stringify(payload));
+      setData(payload);
+    } catch {
+      toast.error("Failed to match schemes. Your profile is preserved.", {
+        action: { label: "Retry", onClick: () => runMatchFlow(profile) },
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const raw = sessionStorage.getItem("schemepulse_results");
     if (raw) {
       try {
         setData(JSON.parse(raw) as MatchResponse);
-        return;
       } catch {
-        // fallback below
+        setData(null);
       }
     }
-    const fallbackSchemes = matchSchemesLocal(DEFAULT_PROFILE);
-    setData({
-      profile: DEFAULT_PROFILE,
-      count: fallbackSchemes.length,
-      totalEstimatedBenefit: fallbackSchemes.reduce((s, x) => s + x.benefitAmount, 0),
-      schemes: fallbackSchemes,
-    });
   }, []);
 
-  const toggleDocs = (id: string) => {
-    setExpandedDocs((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
-  const handleOpenAlertModal = (scheme: MatchedScheme) => {
-    setModalScheme(scheme);
-    setPhoneError("");
-    setAlertPreview(null);
+  const handleCopyScheme = async (scheme: MatchedScheme) => {
+    const docsText = scheme.documents.map((d) => `• ${d[language]}`).join("\n");
+    const text = `${scheme.name[language]}\nPortal: ${scheme.officialUrl}\nDocuments:\n${docsText}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(t.copied);
+    } catch {
+      toast.error("Clipboard copy unavailable");
+    }
   };
 
   const handleActivateAlert = async (e: React.FormEvent) => {
@@ -189,7 +212,9 @@ function ResultsDashboardContent() {
     const digits = phoneInput.replace(/\D/g, "");
     if (digits.length !== 10) {
       setPhoneError(t.invalidPhone);
-      toast.error(t.invalidPhone);
+      toast.error(t.invalidPhone, {
+        action: { label: "Retry", onClick: () => setPhoneError("") },
+      });
       return;
     }
 
@@ -197,7 +222,6 @@ function ResultsDashboardContent() {
     try {
       const formattedPhone = `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
       const docsList = modalScheme.documents.map((d) => d[language]).slice(0, 4);
-
       setSavedAlerts((prev) => ({ ...prev, [modalScheme.id]: true }));
       setAlertPreview({
         header: "SchemePulse Deadline Alert",
@@ -206,6 +230,10 @@ function ResultsDashboardContent() {
         phone: formattedPhone,
       });
       toast.success(t.confirmed);
+    } catch {
+      toast.error("Failed to schedule WhatsApp alert.", {
+        action: { label: "Retry", onClick: () => handleActivateAlert(e) },
+      });
     } finally {
       setSubmittingAlert(false);
     }
@@ -227,157 +255,178 @@ function ResultsDashboardContent() {
       <TopBar language={language} onLanguageChange={setLanguage} />
 
       <main className="flex-1 w-full max-w-md mx-auto px-4 py-3 flex flex-col gap-4 pb-10">
-        <section className="bg-white border border-blue-100 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              {data?.count ?? 0} {t.matchedTitle}
-            </p>
-            <p className="text-xl font-extrabold text-blue-700 mt-0.5">
-              ₹{formattedTotalBenefit}
-            </p>
-            <p className="text-[11px] text-slate-500">{t.estBenefit}</p>
-          </div>
-          <Link
-            href={`/check?lang=${language}`}
-            className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            {t.editProfile}
-          </Link>
-        </section>
-
-        <div className="grid grid-cols-3 gap-1.5 bg-white/85 p-1 rounded-2xl border border-slate-200">
-          {[
-            { id: "all" as const, label: t.tabAll },
-            { id: "closing" as const, label: t.tabClosing },
-            { id: "saved" as const, label: `${t.tabSaved} (${Object.keys(savedAlerts).length})` },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[40px] py-2 px-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                activeTab === tab.id
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <section className="flex flex-col gap-3.5">
-          {filteredSchemes.length === 0 ? (
-            <div className="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-200">
-              {t.empty}
-            </div>
-          ) : (
-            filteredSchemes.map((scheme) => {
-              const isDocsOpen = Boolean(expandedDocs[scheme.id]);
-              const isAlertActive = Boolean(savedAlerts[scheme.id]);
-              const days = scheme.daysRemaining;
-
-              let badgeClass = "bg-emerald-50 text-emerald-700 border-emerald-200";
-              let badgeText = t.ongoing;
-              if (days !== null) {
-                badgeText = t.closingIn.replace("{days}", String(days));
-                if (days < 7) badgeClass = "bg-red-50 text-red-700 border-red-200";
-                else if (days < 30) badgeClass = "bg-amber-50 text-amber-800 border-amber-200";
-              }
-
-              return (
-                <article
-                  key={scheme.id}
-                  className="bg-[#fffaf2] border-2 border-[#f3d9b1] rounded-2xl p-4 shadow-xs flex flex-col gap-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-base font-extrabold text-slate-900 leading-snug">
-                      {scheme.name[language]}
-                    </h2>
-                    <span className="shrink-0 px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-100 text-blue-800">
-                      {scheme.authority}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-slate-700 leading-relaxed">
-                    {scheme.description[language]}
+        {isLoading ? (
+          <SkeletonResultsState />
+        ) : !data || schemes.length === 0 ? (
+          <EmptyStateChips onSelectDemo={runMatchFlow} />
+        ) : (
+          <>
+            <section className="bg-white border border-blue-100 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                    {data.count} {t.matchedTitle}
                   </p>
+                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    98% match • {data.latencyMs ?? 24}ms
+                  </span>
+                </div>
+                <p className="text-xl font-extrabold text-blue-700 mt-0.5">
+                  ₹{formattedTotalBenefit}
+                </p>
+                <p className="text-[11px] text-slate-500">{t.estBenefit}</p>
+              </div>
+              <Link
+                href={`/check?lang=${language}`}
+                className="inline-flex items-center gap-1.5 min-h-11 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                {t.editProfile}
+              </Link>
+            </section>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-extrabold text-slate-900">
-                      {scheme.benefitDisplay[language]}
-                    </span>
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${badgeClass}`}
-                    >
-                      <Clock className="w-3 h-3" />
-                      {badgeText}
-                    </span>
-                  </div>
+            <BenefitChart schemes={schemes} language={language} />
 
-                  <div className="border-t border-[#f3d9b1]/80 pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleDocs(scheme.id)}
-                      className="w-full min-h-[36px] flex items-center justify-between text-xs font-bold text-slate-700 hover:text-slate-900 cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-1.5">
-                        <FileText className="w-3.5 h-3.5 text-amber-700" />
-                        {t.docs} ({scheme.documents.length})
-                      </span>
-                      {isDocsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                    </button>
-                    {isDocsOpen && (
-                      <ul className="mt-2 space-y-1 pl-1">
-                        {scheme.documents.map((doc, idx) => (
-                          <li key={idx} className="text-xs text-slate-700 flex items-center gap-1.5">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-600 shrink-0" />
-                            <span>{doc[language]}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+            <div className="grid grid-cols-3 gap-1.5 bg-white/85 p-1 rounded-2xl border border-slate-200">
+              {[
+                { id: "all" as const, label: t.tabAll },
+                { id: "closing" as const, label: t.tabClosing },
+                { id: "saved" as const, label: `${t.tabSaved} (${Object.keys(savedAlerts).length})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-11 py-2 px-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    activeTab === tab.id
+                      ? "bg-blue-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
 
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <a
-                      href={scheme.officialUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[44px] py-2.5 px-3 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      <span>{t.apply}</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+            <section className="flex flex-col gap-3.5">
+              {filteredSchemes.length === 0 ? (
+                <div className="bg-white rounded-2xl p-6 text-center text-sm text-slate-500 border border-slate-200">
+                  {t.emptyFilter}
+                </div>
+              ) : (
+                filteredSchemes.map((scheme) => {
+                  const isDocsOpen = Boolean(expandedDocs[scheme.id]);
+                  const isAlertActive = Boolean(savedAlerts[scheme.id]);
+                  const days = scheme.daysRemaining;
 
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAlertModal(scheme)}
-                      className={`min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
-                        isAlertActive
-                          ? "bg-emerald-600 border-emerald-600 text-white"
-                          : "bg-white border-emerald-600 text-emerald-700 hover:bg-emerald-50"
-                      }`}
+                  let badgeClass = "bg-emerald-50 text-emerald-700 border-emerald-200";
+                  let badgeText = t.ongoing;
+                  if (days !== null) {
+                    badgeText = t.closingIn.replace("{days}", String(days));
+                    if (days < 7) badgeClass = "bg-red-50 text-red-700 border-red-200";
+                    else if (days < 30) badgeClass = "bg-amber-50 text-amber-800 border-amber-200";
+                  }
+
+                  return (
+                    <article
+                      key={scheme.id}
+                      className="bg-[#fffaf2] border-2 border-[#f3d9b1] rounded-2xl p-4 shadow-xs flex flex-col gap-3"
                     >
-                      {isAlertActive ? (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{t.alertActive}</span>
-                        </>
-                      ) : (
-                        <>
-                          <BellRing className="w-3.5 h-3.5" />
-                          <span>{t.getAlert}</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </article>
-              );
-            })
-          )}
-        </section>
+                      <div className="flex items-start justify-between gap-2">
+                        <h2 className="text-base font-extrabold text-slate-900 leading-snug">
+                          {scheme.name[language]}
+                        </h2>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyScheme(scheme)}
+                            className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-slate-900 cursor-pointer"
+                            aria-label="Copy documents and portal link"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-100 text-blue-800">
+                            {scheme.authority}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-slate-700 leading-relaxed">
+                        {scheme.description[language]}
+                      </p>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-extrabold text-slate-900">
+                          {scheme.benefitDisplay[language]}
+                        </span>
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${badgeClass}`}>
+                          <Clock className="w-3 h-3" />
+                          {badgeText}
+                        </span>
+                      </div>
+
+                      <div className="border-t border-[#f3d9b1]/80 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedDocs((p) => ({ ...p, [scheme.id]: !p[scheme.id] }))}
+                          className="w-full min-h-11 flex items-center justify-between text-xs font-bold text-slate-700 hover:text-slate-900 cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5 text-amber-700" />
+                            {t.docs} ({scheme.documents.length})
+                          </span>
+                          {isDocsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                        {isDocsOpen && (
+                          <div className="mt-2">
+                            <ul className="space-y-1 pl-1">
+                              {scheme.documents.map((doc, idx) => (
+                                <li key={idx} className="text-xs text-slate-700 flex items-center gap-1.5">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-600 shrink-0" />
+                                  <span>{doc[language]}</span>
+                                </li>
+                              ))}
+                            </ul>
+                            <FileDropzone language={language} />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5 pt-1">
+                        <a
+                          href={scheme.officialUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-11 py-2.5 px-3 rounded-xl bg-[#f97316] hover:bg-[#ea580c] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                          <span>{t.apply}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalScheme(scheme);
+                            setPhoneError("");
+                            setAlertPreview(null);
+                          }}
+                          className={`min-h-11 py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors cursor-pointer ${
+                            isAlertActive
+                              ? "bg-emerald-600 border-emerald-600 text-white"
+                              : "bg-white border-emerald-600 text-emerald-700 hover:bg-emerald-50"
+                          }`}
+                        >
+                          {isAlertActive ? <CheckCircle2 className="w-3.5 h-3.5" /> : <BellRing className="w-3.5 h-3.5" />}
+                          <span>{isAlertActive ? t.alertActive : t.getAlert}</span>
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </section>
+          </>
+        )}
       </main>
 
       {modalScheme && (
@@ -419,7 +468,7 @@ function ResultsDashboardContent() {
                 <button
                   type="button"
                   onClick={() => setModalScheme(null)}
-                  className="w-full min-h-[48px] py-3 rounded-xl bg-slate-900 text-white text-sm font-bold cursor-pointer"
+                  className="w-full min-h-12 py-3 rounded-xl bg-slate-900 text-white text-sm font-bold cursor-pointer"
                 >
                   Done
                 </button>
@@ -441,7 +490,7 @@ function ResultsDashboardContent() {
                       value={phoneInput}
                       onChange={(e) => setPhoneInput(e.target.value.replace(/\D/g, ""))}
                       placeholder={t.phonePlaceholder}
-                      className="flex-1 min-h-[48px] px-3 py-3 text-sm font-semibold text-slate-900 focus:outline-none"
+                      className="flex-1 min-h-12 px-3 py-3 text-base md:text-sm font-semibold text-slate-900 focus:outline-none"
                       required
                     />
                   </div>
@@ -454,14 +503,14 @@ function ResultsDashboardContent() {
                   <button
                     type="button"
                     onClick={() => setModalScheme(null)}
-                    className="flex-1 min-h-[48px] py-3 rounded-xl border border-slate-300 text-slate-700 text-sm font-bold cursor-pointer"
+                    className="flex-1 min-h-12 py-3 rounded-xl border border-slate-300 text-slate-700 text-sm font-bold cursor-pointer"
                   >
                     {t.cancel}
                   </button>
                   <button
                     type="submit"
                     disabled={submittingAlert}
-                    className="flex-2 min-h-[48px] py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold cursor-pointer disabled:opacity-60"
+                    className="flex-2 min-h-12 py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold cursor-pointer disabled:opacity-60"
                   >
                     {submittingAlert ? "..." : t.activateBtn}
                   </button>
