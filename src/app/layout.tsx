@@ -14,9 +14,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SchemeTriage — Guided Welfare & Scholarship Eligibility",
+  title: "SchemePulse — 30-Second Welfare & Scholarship Triage",
   description:
-    "Discover government welfare schemes, scholarships, and subsidies you qualify for in 3 fast steps.",
+    "Find Central and State government welfare schemes, scholarships, and subsidies you qualify for in 30 seconds, with WhatsApp deadline alerts.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
