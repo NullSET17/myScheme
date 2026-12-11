@@ -19,7 +19,9 @@ export const metadata: Metadata = {
     "Find Central and State government welfare schemes, scholarships, and subsidies you qualify for in 30 seconds, with WhatsApp deadline alerts.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{ children: React.ReactNode }>) {
   return (
     <html
       lang="en"
